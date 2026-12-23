@@ -1,9 +1,11 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
-from pydantic import BaseModel, Field
+from fastapi.responses import RedirectResponse
 
+from app.auth_routes import router as auth_router
 from app.db import create_pool
+from app.errors import add_error_handlers
 
 
 @asynccontextmanager
@@ -14,11 +16,13 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Tomato Live", lifespan=lifespan)
+add_error_handlers(app)
+app.include_router(auth_router)
 
 
-class Location(BaseModel):
-    lat: float = Field(ge=-90, le=90)
-    lng: float = Field(ge=-180, le=180)
+@app.get("/", include_in_schema=False)
+async def home():
+    return RedirectResponse("/docs")
 
 
 @app.get("/health")
