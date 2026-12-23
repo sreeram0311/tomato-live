@@ -1,8 +1,19 @@
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
 from pydantic import BaseModel, Field
 
+from app.db import create_pool
 
-app = FastAPI(title="Tomato Live")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.pool = await create_pool()  # runs when the server starts
+    yield
+    await app.state.pool.close()          # runs when the server stops
+
+
+app = FastAPI(title="Tomato Live", lifespan=lifespan)
 
 
 class Location(BaseModel):
@@ -15,8 +26,7 @@ async def health():
     return {"status": "ok"}
 
 
-@app.post("/debug/location")
-async def debug_location(location: Location):
-    return location
-
-
+@app.get("/health/db")
+async def health_db(request: Request):
+    value = await request.app.state.pool.fetchval("SELECT 1")
+    return {"database": value}
