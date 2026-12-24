@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -5,6 +6,7 @@ from fastapi.responses import RedirectResponse
 
 from app.auth_routes import router as auth_router
 from app.db import create_pool
+from app.dispatch import recover, run_worker
 from app.errors import add_error_handlers
 from app.eval_routes import router as eval_router
 from app.locations import create_redis
@@ -17,7 +19,13 @@ from app.rider_routes import router as rider_router
 async def lifespan(app: FastAPI):
     app.state.pool = await create_pool()  # runs when the server starts
     app.state.redis = create_redis()
+    await recover(app.state.pool, app.state.redis)
+    # Dispatch runs in the background, never inside a request
+    workers = [asyncio.create_task(run_worker(app.state.pool, app.state.redis)) for _ in range(4)]
     yield
+    for worker in workers:
+        worker.cancel()
+    await asyncio.gather(*workers, return_exceptions=True)
     await app.state.redis.aclose()        # runs when the server stops
     await app.state.pool.close()
 

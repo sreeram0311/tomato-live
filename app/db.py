@@ -11,6 +11,6 @@ async def create_pool() -> asyncpg.Pool:
     return await asyncpg.create_pool(
         os.environ["DATABASE_URL"],
         min_size=0,
-        max_size=5,
+        max_size=10,
         max_inactive_connection_lifetime=60,
     )

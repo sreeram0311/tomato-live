@@ -14,6 +14,11 @@ class Ping(BaseModel):
     lng: float = Field(ge=-180, le=180)
 
 
+def only_self(rider_id: int, user: dict) -> None:
+    if user["id"] != rider_id:
+        raise ApiError(403, "FORBIDDEN", "You can only act as yourself")
+
+
 @router.post("/{rider_id}/location")
 async def update_location(
     rider_id: int,
@@ -21,8 +26,59 @@ async def update_location(
     request: Request,
     user: dict = Depends(require_role("rider")),
 ):
-    if user["id"] != rider_id:
-        raise ApiError(403, "FORBIDDEN", "You can only update your own location")
+    only_self(rider_id, user)
     # No Postgres query here: the token already proves who this is
     await save_location(request.app.state.redis, rider_id, body.lat, body.lng)
     return {"status": "ok"}
+
+
+@router.get("/{rider_id}/offers")
+async def list_offers(
+    rider_id: int, request: Request, user: dict = Depends(require_role("rider"))
+):
+    only_self(rider_id, user)
+    rows = await request.app.state.pool.fetch(
+        "SELECT id, order_id FROM offers WHERE rider_id = $1 AND status = 'PENDING' "
+        "AND expires_at > clock_timestamp() ORDER BY id",
+        rider_id,
+    )
+    return {"offers": [{"offer_id": r["id"], "order_id": r["order_id"]} for r in rows]}
+
+
+@router.post("/{rider_id}/offers/{offer_id}/accept")
+async def accept_offer(
+    rider_id: int,
+    offer_id: int,
+    request: Request,
+    user: dict = Depends(require_role("rider")),
+):
+    only_self(rider_id, user)
+    async with request.app.state.pool.acquire() as conn:
+        async with conn.transaction():
+            order_id = await conn.fetchval(
+                "SELECT order_id FROM offers WHERE id = $1 AND rider_id = $2", offer_id, rider_id
+            )
+            if order_id is None:
+                raise ApiError(404, "NOT_FOUND", "Offer not found")
+            order = await conn.fetchrow(
+                "SELECT status, rider_id FROM orders WHERE id = $1 FOR UPDATE", order_id
+            )
+            offer = await conn.fetchrow(
+                "SELECT status, expires_at > clock_timestamp() AS in_time "
+                "FROM offers WHERE id = $1 FOR UPDATE",
+                offer_id,
+            )
+            if offer["status"] == "ACCEPTED":  # a repeated tap is harmless
+                return {"status": "accepted", "order_id": order_id}
+            # Checked here too, so a late accept fails even if the worker has not run yet
+            if offer["status"] != "PENDING" or not offer["in_time"]:
+                raise ApiError(409, "OFFER_EXPIRED", "This offer is no longer available")
+            if order["status"] != "READY" or order["rider_id"] is not None:
+                raise ApiError(409, "OFFER_EXPIRED", "This order no longer needs a rider")
+
+            await conn.execute("UPDATE offers SET status = 'ACCEPTED' WHERE id = $1", offer_id)
+            await conn.execute(
+                "UPDATE orders SET rider_id = $2, updated_at = now() WHERE id = $1",
+                order_id, rider_id,
+            )
+    return {"status": "accepted", "order_id": order_id}

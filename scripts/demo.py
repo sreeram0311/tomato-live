@@ -63,3 +63,25 @@ show("real payment", 200, call("/api/payments/webhook", event, signed(event)))
 show("same payment again", 409, call("/api/payments/webhook", event, signed(event)))
 show("accept after payment", 200, call(status_path, accept, bearer(restaurant)))
 show("mark ready", 200, call(status_path, {"status": "READY"}, bearer(restaurant)))
+
+# Dispatch: the rider was not online at READY time, so the worker keeps retrying
+rider = actors["riders"][0]
+show("rider location ping", 200, call(
+    f"/api/riders/{rider['id']}/location", {"lat": 13.01, "lng": 80.23}, bearer(rider)))
+
+offers = []
+for _ in range(20):
+    time.sleep(1)
+    url = f"{BASE}/api/riders/{rider['id']}/offers"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=bearer(rider))) as response:
+        offers = json.load(response)["offers"]
+    if offers:
+        break
+
+if offers:
+    accept_path = f"/api/riders/{rider['id']}/offers/{offers[0]['offer_id']}/accept"
+    show("rider accepts offer", 200, call(accept_path, {}, bearer(rider)))
+    show("picked up", 200, call(status_path, {"status": "PICKED_UP"}, bearer(rider)))
+    show("delivered", 200, call(status_path, {"status": "DELIVERED"}, bearer(rider)))
+else:
+    print("FAIL  no offer arrived in 20 seconds")

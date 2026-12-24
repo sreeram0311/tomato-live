@@ -13,11 +13,15 @@ OFFLINE_AFTER = 60        # seconds
 
 
 def create_redis() -> redis.Redis:
-    return redis.from_url(
+    # A blocking pool makes extra requests wait for a free connection instead of failing
+    pool = redis.BlockingConnectionPool.from_url(
         os.getenv("REDIS_URL", "redis://localhost:6379"),
         decode_responses=True,
         socket_timeout=5,
+        max_connections=20,
+        timeout=10,
     )
+    return redis.Redis.from_pool(pool)
 
 
 async def save_location(r: redis.Redis, rider_id: int, lat: float, lng: float) -> None:
