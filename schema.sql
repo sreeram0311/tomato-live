@@ -45,3 +45,10 @@ CREATE TABLE offers (
 -- never two riders for one order: at most one live offer per order
 CREATE UNIQUE INDEX one_live_offer_per_order
   ON offers (order_id) WHERE status IN ('PENDING','ACCEPTED');
+
+-- payment messages already handled, so a repeat is never processed twice
+CREATE TABLE IF NOT EXISTS payment_events (
+  id          TEXT PRIMARY KEY,
+  order_id    BIGINT NOT NULL REFERENCES orders(id),
+  received_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
