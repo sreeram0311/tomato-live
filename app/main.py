@@ -7,15 +7,19 @@ from app.auth_routes import router as auth_router
 from app.db import create_pool
 from app.errors import add_error_handlers
 from app.eval_routes import router as eval_router
+from app.locations import create_redis
 from app.order_routes import router as order_router
 from app.payment_routes import router as payment_router
+from app.rider_routes import router as rider_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.pool = await create_pool()  # runs when the server starts
+    app.state.redis = create_redis()
     yield
-    await app.state.pool.close()          # runs when the server stops
+    await app.state.redis.aclose()        # runs when the server stops
+    await app.state.pool.close()
 
 
 app = FastAPI(title="Tomato Live", lifespan=lifespan)
@@ -24,6 +28,7 @@ app.include_router(auth_router)
 app.include_router(eval_router)
 app.include_router(order_router)
 app.include_router(payment_router)
+app.include_router(rider_router)
 
 
 @app.get("/", include_in_schema=False)
