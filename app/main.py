@@ -6,6 +6,7 @@ from fastapi.responses import RedirectResponse
 from app.auth_routes import router as auth_router
 from app.db import create_pool
 from app.errors import add_error_handlers
+from app.eval_routes import router as eval_router
 
 
 @asynccontextmanager
@@ -18,6 +19,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Tomato Live", lifespan=lifespan)
 add_error_handlers(app)
 app.include_router(auth_router)
+app.include_router(eval_router)
 
 
 @app.get("/", include_in_schema=False)
