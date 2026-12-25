@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 from app.auth import require_role
 from app.errors import ApiError
+from app.events import publish
 from app.locations import save_location
 
 router = APIRouter(prefix="/api/riders", tags=["riders"])
@@ -81,4 +82,5 @@ async def accept_offer(
                 "UPDATE orders SET rider_id = $2, updated_at = now() WHERE id = $1",
                 order_id, rider_id,
             )
+    await publish(request.app.state.redis, order_id, "READY", rider_id)
     return {"status": "accepted", "order_id": order_id}

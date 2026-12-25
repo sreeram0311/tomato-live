@@ -9,10 +9,12 @@ from app.db import create_pool
 from app.dispatch import recover, run_worker
 from app.errors import add_error_handlers
 from app.eval_routes import router as eval_router
+from app.events import listen
 from app.locations import create_redis
 from app.order_routes import router as order_router
 from app.payment_routes import router as payment_router
 from app.rider_routes import router as rider_router
+from app.tracking_routes import router as tracking_router
 
 
 @asynccontextmanager
@@ -22,6 +24,7 @@ async def lifespan(app: FastAPI):
     await recover(app.state.pool, app.state.redis)
     # Dispatch runs in the background, never inside a request
     workers = [asyncio.create_task(run_worker(app.state.pool, app.state.redis)) for _ in range(4)]
+    workers.append(asyncio.create_task(listen(app.state.redis)))
     yield
     for worker in workers:
         worker.cancel()
@@ -37,6 +40,7 @@ app.include_router(eval_router)
 app.include_router(order_router)
 app.include_router(payment_router)
 app.include_router(rider_router)
+app.include_router(tracking_router)
 
 
 @app.get("/", include_in_schema=False)

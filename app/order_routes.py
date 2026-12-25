@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 from app.auth import current_user, require_role
 from app.dispatch import enqueue
 from app.errors import ApiError
+from app.events import publish
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -160,4 +161,5 @@ async def change_status(
     # Queue only after the change is saved, so the worker is sure to see it
     if body.status == "READY":
         await enqueue(request.app.state.redis, order_id)
+    await publish(request.app.state.redis, order_id, order["status"], order["rider_id"])
     return order_json(order)

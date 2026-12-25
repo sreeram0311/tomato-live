@@ -4,6 +4,7 @@ import hmac
 import json
 import random
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -60,6 +61,19 @@ accept = {"status": "ACCEPTED"}
 event = {"id": f"evt_{time.time()}", "type": "payment.succeeded",
          "data": {"order_id": order["id"], "amount": 250}}
 
+events = []  # what the customer sees on the live tracking stream
+
+
+def watch_order():
+    url = f"{BASE}/api/orders/{order['id']}/track"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=bearer(customer)), timeout=90) as stream:
+        for line in stream:
+            events.append(line.decode().strip())
+
+
+tracker = threading.Thread(target=watch_order, daemon=True)
+tracker.start()
+
 show("accept before payment", 409, call(status_path, accept, bearer(restaurant)))
 show("forged payment", 401, call("/api/payments/webhook", event, signed(event, "wrong")))
 show("real payment", 200, call("/api/payments/webhook", event, signed(event)))
@@ -90,3 +104,8 @@ if offers:
     show("delivered", 200, call(status_path, {"status": "DELIVERED"}, bearer(rider)))
 else:
     print("FAIL  no offer arrived in 20 seconds")
+
+tracker.join(timeout=20)
+seen = " ".join(events)
+ok = all(word in seen for word in ("ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "eta_seconds"))
+print(f"{'PASS' if ok else 'FAIL'}  live tracking: status and ETA events")
