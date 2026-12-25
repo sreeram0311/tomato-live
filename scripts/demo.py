@@ -109,3 +109,8 @@ tracker.join(timeout=20)
 seen = " ".join(events)
 ok = all(word in seen for word in ("ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "eta_seconds"))
 print(f"{'PASS' if ok else 'FAIL'}  live tracking: status and ETA events")
+
+reply = show("AI support answer", 200, call(
+    "/api/support/ask", {"question": "Where is my order?", "order_id": order["id"]},
+    bearer(customer)))
+print(f"      [{reply.get('source')}] {reply.get('answer')}")

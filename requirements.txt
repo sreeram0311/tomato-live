@@ -5,3 +5,4 @@ python-dotenv==1.2.4
 PyJWT==2.15.1
 bcrypt==5.1.0
 redis==8.2.1
+httpx==0.29.0

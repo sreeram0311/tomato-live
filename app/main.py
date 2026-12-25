@@ -14,6 +14,7 @@ from app.locations import create_redis
 from app.order_routes import router as order_router
 from app.payment_routes import router as payment_router
 from app.rider_routes import router as rider_router
+from app.support_routes import router as support_router
 from app.tracking_routes import router as tracking_router
 
 
@@ -41,6 +42,7 @@ app.include_router(order_router)
 app.include_router(payment_router)
 app.include_router(rider_router)
 app.include_router(tracking_router)
+app.include_router(support_router)
 
 
 @app.get("/", include_in_schema=False)
