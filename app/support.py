@@ -66,8 +66,7 @@ def template_answer(facts: dict) -> str:
     return answer
 
 
-async def gemini_post(payload: dict) -> dict:
-    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+async def gemini_post(model: str, payload: dict) -> dict:
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     async with httpx.AsyncClient(timeout=8) as client:
         response = await client.post(
@@ -78,29 +77,38 @@ async def gemini_post(payload: dict) -> dict:
 
 
 async def ask_model(question: str, facts: dict) -> str | None:
-    """Two steps: the model asks for the tool, we run it, the model writes the answer."""
+    """Try the main model, then a lighter one (Google can answer 503 when a model is busy)."""
     if not os.getenv("GEMINI_API_KEY"):
         return None
-    try:
-        contents = [{"role": "user", "parts": [{"text": question}]}]
-        base = {"systemInstruction": {"parts": [{"text": SYSTEM}]}, "tools": [TOOL]}
-        first = await gemini_post({
-            **base, "contents": contents,
-            "toolConfig": {"functionCallingConfig": {"mode": "ANY"}},  # must use the tool
-        })
-        reply = first["candidates"][0]["content"]
-        call = next(p["functionCall"] for p in reply["parts"] if "functionCall" in p)
-        result = {"name": call["name"], "response": facts}
-        if "id" in call:
-            result["id"] = call["id"]
-        contents += [reply, {"role": "user", "parts": [{"functionResponse": result}]}]
-        second = await gemini_post({
-            **base, "contents": contents,
-            "toolConfig": {"functionCallingConfig": {"mode": "NONE"}},
-        })
-        parts = second["candidates"][0]["content"]["parts"]
-        text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
-        return text or None
-    except Exception as error:  # any AI problem falls back to the template
-        log.warning("AI unavailable: %s %s", type(error).__name__, str(error)[:200])
-        return None
+    models = [os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
+              os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.5-flash-lite")]
+    for model in models:
+        try:
+            text = await converse(model, question, facts)
+            if text:
+                return text
+        except Exception as error:  # if every model fails, the template answers
+            log.warning("AI unavailable (%s): %s %s", model, type(error).__name__, str(error)[:200])
+    return None
+
+
+async def converse(model: str, question: str, facts: dict) -> str:
+    """Two steps: the model asks for the tool, we run it, the model writes the answer."""
+    contents = [{"role": "user", "parts": [{"text": question}]}]
+    base = {"systemInstruction": {"parts": [{"text": SYSTEM}]}, "tools": [TOOL]}
+    first = await gemini_post(model, {
+        **base, "contents": contents,
+        "toolConfig": {"functionCallingConfig": {"mode": "ANY"}},  # must use the tool
+    })
+    reply = first["candidates"][0]["content"]
+    call = next(p["functionCall"] for p in reply["parts"] if "functionCall" in p)
+    result = {"name": call["name"], "response": facts}
+    if "id" in call:
+        result["id"] = call["id"]
+    contents += [reply, {"role": "user", "parts": [{"functionResponse": result}]}]
+    second = await gemini_post(model, {
+        **base, "contents": contents,
+        "toolConfig": {"functionCallingConfig": {"mode": "NONE"}},
+    })
+    parts = second["candidates"][0]["content"]["parts"]
+    return "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()

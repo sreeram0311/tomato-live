@@ -73,6 +73,11 @@ def watch_order():
 
 tracker = threading.Thread(target=watch_order, daemon=True)
 tracker.start()
+for _ in range(100):  # wait (max 10 s) until the stream is connected, then start acting
+    if events:
+        break
+    time.sleep(0.1)
+print(f"      stream connected: {'yes' if events else 'NO'}")
 
 show("accept before payment", 409, call(status_path, accept, bearer(restaurant)))
 show("forged payment", 401, call("/api/payments/webhook", event, signed(event, "wrong")))
@@ -109,6 +114,8 @@ tracker.join(timeout=20)
 seen = " ".join(events)
 ok = all(word in seen for word in ("ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "eta_seconds"))
 print(f"{'PASS' if ok else 'FAIL'}  live tracking: status and ETA events")
+if not ok:
+    print("      stream sent:", [line for line in events if line.startswith(("event:", "data:"))])
 
 reply = show("AI support answer", 200, call(
     "/api/support/ask", {"question": "Where is my order?", "order_id": order["id"]},

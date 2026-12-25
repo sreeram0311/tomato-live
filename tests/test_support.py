@@ -12,7 +12,7 @@ async def main() -> None:
     os.environ["GEMINI_API_KEY"] = "fake"
     sent = []
 
-    async def fake(payload):
+    async def fake(model, payload):
         sent.append(payload)
         part = ({"functionCall": {"name": "get_order_facts", "args": {}, "id": "a"}}
                 if len(sent) == 1 else {"text": "Your food is ready."})
@@ -22,8 +22,17 @@ async def main() -> None:
     assert await support.ask_model("where is it?", FACTS) == "Your food is ready."
     assert sent[1]["contents"][-1]["parts"][0]["functionResponse"]["response"] == FACTS
 
-    async def broken(payload):
+    async def broken(model, payload):
         raise RuntimeError("quota exceeded")
+
+    async def main_busy(model, payload):
+        if model == "gemini-3.8-flash":
+            raise RuntimeError("503")
+        return await fake(model, payload)
+
+    sent.clear()
+    support.gemini_post = main_busy
+    assert await support.ask_model("where is it?", FACTS) == "Your food is ready."
 
     support.gemini_post = broken
     assert await support.ask_model("where is it?", FACTS) is None
