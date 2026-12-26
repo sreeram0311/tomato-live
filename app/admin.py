@@ -10,6 +10,8 @@ async def ensure_admin(pool) -> None:
         return
     await pool.execute(
         "INSERT INTO users (role, email, password_hash) VALUES ('admin', $1, $2) "
-        "ON CONFLICT (email) DO NOTHING",
+        # A changed password takes effect on restart. Only ever touches an admin account
+        "ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash "
+        "WHERE users.role = 'admin'",
         email, await hash_password(password),
     )
