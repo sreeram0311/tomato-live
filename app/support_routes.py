@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from app.auth import require_role
 from app.errors import ApiError
 from app.locations import get_location
+from app.ratelimit import check_rate
 from app.support import ask_model, delay_reason, template_answer
 from app.tracking_routes import eta_seconds
 
@@ -46,6 +47,8 @@ async def order_facts(order, redis) -> dict:
 
 @router.post("/ask")
 async def ask(body: Question, request: Request, user: dict = Depends(require_role("customer"))):
+    # Each question can cost an AI call, so limit them per customer
+    await check_rate(request.app.state.redis, f"support:{user['id']}", 10)
     pool = request.app.state.pool
     # The server picks the order, and only from this customer's own orders
     if body.order_id is None:

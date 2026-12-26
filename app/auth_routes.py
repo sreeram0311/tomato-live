@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.auth import check_password, create_token, current_user, hash_password
 from app.errors import ApiError
+from app.ratelimit import check_rate
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -55,6 +56,8 @@ async def register(body: Register, request: Request):
 
 @router.post("/login")
 async def login(body: Credentials, request: Request):
+    # Slows down password guessing: 10 tries a minute for one email
+    await check_rate(request.app.state.redis, f"login:{body.email}", 10)
     user = await request.app.state.pool.fetchrow(
         "SELECT id, role, password_hash FROM users WHERE email = $1", body.email
     )
