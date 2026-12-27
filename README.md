@@ -17,6 +17,8 @@ Python, FastAPI, PostgreSQL (Neon), Redis (Render Key Value), Server-Sent Events
 - Signed payment webhook; a restaurant can accept only a paid order
 - Rider locations in Redis GEO; riders silent for 60 s count as offline
 - Background dispatch: nearest free rider, 30 s to accept, then the next one
+- Batching: a rider already heading the same way is offered the second order first
+- Surge: when orders outnumber nearby riders, search wider and allow a longer detour
 - Live tracking with rider position, status and ETA
 - AI support that answers from real order data, with delay reasons for ops
 - Rate limits on login and AI support
@@ -78,6 +80,7 @@ python -m tests.test_dispatch     # race test: 100 riders, 300 orders, double ac
 | `GET /api/orders/{id}/track` (SSE) | people on that order, admin |
 | `POST /api/riders/{id}/location` | that rider |
 | `GET /api/riders/{id}/offers`, `POST .../offers/{offerId}/accept` | that rider |
+| `GET /api/riders/{id}/route` | that rider |
 | `POST /api/payments/webhook` | signed by the payment provider |
 | `POST /api/support/ask` | customer |
 | `GET /api/support/delays` | admin |

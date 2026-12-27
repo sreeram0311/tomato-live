@@ -45,6 +45,16 @@ A repeat returns the first order (200). The same key with a different order is r
 5. No rider free: retry after 3 s, then 15 s, then 10 min; after an hour it waits for a restart.
 6. At startup, every READY order without a rider is queued again.
 
+### Batching and surge (`app/assign.py`)
+- **Batching:** riders who accepted an order that is not yet picked up are tried first if the two
+  restaurants are within 0.5 km and the two customers within 2 km.
+  `GET /api/riders/{id}/route` lists the stops: pickups first, then the nearest drop each time.
+- **Surge:** recent waiting orders nearby outnumber riders within 5 km. The search widens to
+  8 km and the customer gap for batching to 4 km.
+
+Both only change who is asked first. The database rules below still apply. The distances are
+chosen values, not tuned on real data, and routes use straight lines, not roads.
+
 ### Why two riders cannot get one order
 - A worker locks the order row before doing anything with it.
 - A partial unique index allows only one PENDING or ACCEPTED offer per order.
@@ -117,8 +127,8 @@ accounts are not blocked. A limit per email also lets someone lock another user 
 - A rider who goes offline after accepting is not replaced automatically.
 - If Redis fails just after an order becomes READY, it waits until the next restart.
 - When no items are sent, the server trusts the client's total. A real system needs a menu.
-- One order per route (no batching) and no surge-aware assignment.
+- Surge is detected per order from a simple count; there is no surge pricing.
 
 ## Next
 Reassign orders from riders who drop off, a periodic sweep for unqueued orders, a menu
-with server-side prices, and batching two orders on one route.
+with server-side prices, and road-based routing.

@@ -5,7 +5,8 @@ from pydantic import BaseModel, Field
 from app.auth import require_role
 from app.errors import ApiError
 from app.events import publish
-from app.locations import save_location
+from app.geo import distance_km
+from app.locations import get_location, save_location
 
 router = APIRouter(prefix="/api/riders", tags=["riders"])
 
@@ -84,3 +85,35 @@ async def accept_offer(
             )
     await publish(request.app.state.redis, order_id, "READY", rider_id)
     return {"status": "accepted", "order_id": order_id}
+
+
+@router.get("/{rider_id}/route")
+async def rider_route(
+    rider_id: int, request: Request, user: dict = Depends(require_role("rider"))
+):
+    """The rider's stops in visiting order: all pickups first, then the nearest drop next."""
+    only_self(rider_id, user)
+    rows = await request.app.state.pool.fetch(
+        "SELECT o.id, o.status, r.lat, r.lng, c.lat AS drop_lat, c.lng AS drop_lng FROM orders o "
+        "JOIN users r ON r.id = o.restaurant_id JOIN users c ON c.id = o.customer_id "
+        "WHERE o.rider_id = $1 AND o.status IN ('READY', 'PICKED_UP') ORDER BY o.id",
+        rider_id,
+    )
+    here = await get_location(request.app.state.redis, rider_id)
+    stops = [{"type": "pickup", "order_id": r["id"], "lat": r["lat"], "lng": r["lng"]}
+             for r in rows if r["status"] == "READY"]
+    if stops:
+        here = (stops[-1]["lat"], stops[-1]["lng"])
+    drops = [{"type": "drop", "order_id": r["id"], "lat": r["drop_lat"], "lng": r["drop_lng"]}
+             for r in rows]
+    while drops:
+        best = drops[0]
+        if here and None not in here:
+            known = [d for d in drops if d["lat"] is not None]
+            if known:
+                best = min(known, key=lambda d: distance_km(here, (d["lat"], d["lng"])))
+        drops.remove(best)
+        stops.append(best)
+        if best["lat"] is not None:
+            here = (best["lat"], best["lng"])
+    return {"batched": len(rows) > 1, "stops": stops}

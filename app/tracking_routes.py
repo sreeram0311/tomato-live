@@ -1,7 +1,6 @@
 """Live tracking with Server-Sent Events (SSE): the server keeps sending on one request."""
 import asyncio
 import json
-import math
 import time
 
 from fastapi import APIRouter, Depends, Request
@@ -9,6 +8,7 @@ from fastapi.responses import StreamingResponse
 
 from app.auth import current_user
 from app.errors import ApiError
+from app.geo import distance_km
 from app.events import unwatch, watch
 from app.locations import get_location
 from app.order_routes import belongs_to
@@ -25,14 +25,6 @@ ORDER_SQL = (
     "FROM orders o JOIN users r ON r.id = o.restaurant_id "
     "JOIN users c ON c.id = o.customer_id WHERE o.id = $1"
 )
-
-
-def distance_km(a: tuple[float, float], b: tuple[float, float]) -> float:
-    """Haversine formula: straight-line distance between two points on Earth."""
-    lat1, lng1, lat2, lng2 = map(math.radians, (*a, *b))
-    h = (math.sin((lat2 - lat1) / 2) ** 2
-         + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2)
-    return 2 * 6371 * math.asin(math.sqrt(h))
 
 
 def eta_seconds(status: str, rider: tuple, restaurant: tuple, customer: tuple) -> int | None:

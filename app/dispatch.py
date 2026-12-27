@@ -10,13 +10,13 @@ import time
 
 import asyncpg
 
+from app.assign import (RADIUS_KM, SURGE_RADIUS_KM, batch_first, is_surge, same_route)
 from app.locations import nearest_riders
 
 log = logging.getLogger("dispatch")
 
 QUEUE_KEY = "dispatch:queue"
 OFFER_SECONDS = int(os.getenv("OFFER_SECONDS", "30"))
-RADIUS_KM = 5
 RETRY_SECONDS = 3     # no rider free: try again soon
 CLAIM_SECONDS = 15    # if a worker dies mid-job, the job comes back after this
 
@@ -44,15 +44,43 @@ def retry_delay(waiting: float) -> float | None:
     return None  # give up; a server restart puts it back in the queue
 
 
+async def waiting_nearby(conn, lat: float, lng: float) -> int:
+    """Recent orders around this spot that still have no rider."""
+    return await conn.fetchval(
+        "SELECT count(*) FROM orders o JOIN users u ON u.id = o.restaurant_id "
+        "WHERE o.status = 'READY' AND o.rider_id IS NULL "
+        "AND o.updated_at > now() - interval '10 minutes' "
+        "AND u.lat BETWEEN $1 - 0.05 AND $1 + 0.05 AND u.lng BETWEEN $2 - 0.05 AND $2 + 0.05",
+        lat, lng,
+    )
+
+
+async def riders_on_same_route(conn, order, nearby: list[int], surge: bool) -> set[int]:
+    """Riders who accepted an order, not yet picked up, that goes the same way."""
+    rows = await conn.fetch(
+        "SELECT o.rider_id, r.lat, r.lng, c.lat AS drop_lat, c.lng AS drop_lng FROM orders o "
+        "JOIN users r ON r.id = o.restaurant_id JOIN users c ON c.id = o.customer_id "
+        "WHERE o.status = 'READY' AND o.rider_id = ANY($1::bigint[])",
+        nearby,
+    )
+    here, drop = (order["lat"], order["lng"]), (order["drop_lat"], order["drop_lng"])
+    return {
+        row["rider_id"] for row in rows
+        if same_route(here, drop, (row["lat"], row["lng"]),
+                      (row["drop_lat"], row["drop_lng"]), surge)
+    }
+
+
 async def dispatch_order(pool, redis, order_id: int) -> float | None:
     """Do the next step for one order. Returns seconds until the next look, or None if done."""
     async with pool.acquire() as conn:
         async with conn.transaction():
             # Lock order: order, then offer, then rider. The same everywhere, to avoid deadlocks
             order = await conn.fetchrow(
-                "SELECT o.status, o.rider_id, u.lat, u.lng, "
+                "SELECT o.status, o.rider_id, u.lat, u.lng, c.lat AS drop_lat, c.lng AS drop_lng, "
                 "extract(epoch FROM now() - o.updated_at)::float8 AS waiting FROM orders o "
-                "JOIN users u ON u.id = o.restaurant_id WHERE o.id = $1 FOR UPDATE OF o",
+                "JOIN users u ON u.id = o.restaurant_id JOIN users c ON c.id = o.customer_id "
+                "WHERE o.id = $1 FOR UPDATE OF o",
                 order_id,
             )
             if order is None or order["status"] != "READY" or order["rider_id"] is not None:
@@ -80,6 +108,11 @@ async def dispatch_order(pool, redis, order_id: int) -> float | None:
                 return 60
 
             nearby = await nearest_riders(redis, order["lat"], order["lng"], RADIUS_KM, limit=200)
+            surge = is_surge(await waiting_nearby(conn, order["lat"], order["lng"]), len(nearby))
+            if surge:  # look further out for riders
+                nearby = await nearest_riders(
+                    redis, order["lat"], order["lng"], SURGE_RADIUS_KM, limit=200)
+            nearby = batch_first(nearby, await riders_on_same_route(conn, order, nearby, surge))
             # Skip riders who were asked about this order in the last two minutes
             asked = {
                 row["rider_id"]
