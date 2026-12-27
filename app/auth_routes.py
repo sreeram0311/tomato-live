@@ -3,7 +3,7 @@ from typing import Literal
 
 import asyncpg
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.auth import check_password, create_token, current_user, hash_password
 from app.errors import ApiError
@@ -34,6 +34,17 @@ class Credentials(BaseModel):
 class Register(Credentials):
     # 'admin' is left out on purpose: nobody can make themselves an admin
     role: Literal["customer", "restaurant", "rider"]
+    # Needed to find riders near a restaurant and to work out the ETA
+    lat: float | None = Field(default=None, ge=-85, le=85)
+    lng: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def check_location(self):
+        if (self.lat is None) != (self.lng is None):
+            raise ValueError("Send both lat and lng, or neither")
+        if self.role == "restaurant" and self.lat is None:
+            raise ValueError("A restaurant must send lat and lng")
+        return self
 
 
 @router.post("/register", status_code=201)
@@ -43,9 +54,9 @@ async def register(body: Register, request: Request):
         async with request.app.state.pool.acquire() as conn:
             async with conn.transaction():  # both inserts happen, or neither
                 user_id = await conn.fetchval(
-                    "INSERT INTO users (role, email, password_hash) "
-                    "VALUES ($1, $2, $3) RETURNING id",
-                    body.role, body.email, password_hash,
+                    "INSERT INTO users (role, email, password_hash, lat, lng) "
+                    "VALUES ($1, $2, $3, $4, $5) RETURNING id",
+                    body.role, body.email, password_hash, body.lat, body.lng,
                 )
                 if body.role == "rider":
                     await conn.execute("INSERT INTO riders (user_id) VALUES ($1)", user_id)

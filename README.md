@@ -86,4 +86,6 @@ python -m tests.test_dispatch     # race test: 100 riders, 300 orders, double ac
 Order body: `{"restaurant_id": 1, "items": [{"name": "Dosa", "qty": 2, "price": 60}]}`,
 or `"total"` in place of `items`.
 
+Registering a restaurant needs `lat` and `lng`; customers can send them to get an ETA.
+
 Errors always look like `{"error": {"code": "...", "message": "..."}}`.
